@@ -1,0 +1,68 @@
+from typing import List
+
+from pydantic import BaseModel, field_validator
+
+class AdminLogin(BaseModel):
+    username: str
+    password: str
+
+class AssessmentCreate(BaseModel):
+    title: str
+    description: str = ""
+    duration: int = 60
+
+class QuestionCreate(BaseModel):
+    assessment_id: str
+    title: str
+    problem_statement: str = ""
+    input_format: str = ""
+    output_format: str = ""
+    constraints: str = ""
+    marks: int = 10
+
+class TestCaseCreate(BaseModel):
+    question_id: str
+    input_data: str = ""
+    expected_output: str = ""
+    is_hidden: bool = False
+
+class QuestionTestCaseUpload(BaseModel):
+    input_data: str = ""
+    expected_output: str = ""
+    is_hidden: bool = False
+
+class QuestionUpload(BaseModel):
+    title: str
+    problem_statement: str = ""
+    input_format: str = ""
+    output_format: str = ""
+    constraints: str = ""
+    marks: int = 10
+    test_cases: List[QuestionTestCaseUpload] = []
+
+class BulkQuestionUpload(BaseModel):
+    assessment_id: str
+    questions: List[QuestionUpload]
+
+class CandidateLogin(BaseModel):
+    name: str
+    email: str
+
+class RunCodeRequest(BaseModel):
+    code: str
+    language: str
+    input_data: str = ""
+
+class SubmitCodeRequest(BaseModel):
+    candidate_id: str = ""
+    question_id: str = ""
+    assessment_id: str = ""
+    language: str = "python"
+    code: str = ""
+
+    @field_validator("candidate_id", "question_id", "assessment_id", "language", "code", mode="before")
+    @classmethod
+    def stringify_values(cls, value):
+        if value is None:
+            return ""
+        return str(value)
