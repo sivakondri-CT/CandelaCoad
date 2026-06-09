@@ -3,3 +3,7 @@ dist/
 .env
 .env.local
 .vscode/
+backend/venv/
+__pycache__/
+*.pyc
+*:Zone.Identifier

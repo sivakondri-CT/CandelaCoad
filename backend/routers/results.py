@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException
-from database import supabase
+from database import db, serialize_many
 
 router = APIRouter()
 
@@ -9,20 +9,22 @@ def submission_timestamp(submission):
 @router.get("/results")
 def get_results():
     try:
-        try:
-            subs_res = supabase.table("submissions").select("*").order("submitted_at", desc=True).execute()
-        except Exception:
-            subs_res = supabase.table("submissions").select("*").execute()
-        submissions = subs_res.data or []
+        submissions = serialize_many(db.submissions.find().sort("submitted_at", -1))
 
-        candidates_res = supabase.table("candidates").select("id, name, email").execute()
-        candidates = {c["id"]: c for c in (candidates_res.data or [])}
+        candidates = {
+            c["id"]: c
+            for c in serialize_many(db.candidates.find({}, {"id": 1, "name": 1, "email": 1}))
+        }
 
-        questions_res = supabase.table("questions").select("id, assessment_id, title, marks").execute()
-        questions = {q["id"]: q for q in (questions_res.data or [])}
+        questions = {
+            q["id"]: q
+            for q in serialize_many(db.questions.find({}, {"id": 1, "assessment_id": 1, "title": 1, "marks": 1}))
+        }
 
-        assessments_res = supabase.table("assessments").select("id, title").execute()
-        assessment_map = {a["id"]: a["title"] for a in (assessments_res.data or [])}
+        assessment_map = {
+            a["id"]: a["title"]
+            for a in serialize_many(db.assessments.find({}, {"id": 1, "title": 1}))
+        }
 
         from collections import defaultdict
         candidate_assessment_scores = defaultdict(

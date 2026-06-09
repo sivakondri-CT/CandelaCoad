@@ -5,7 +5,7 @@ A full-stack coding assessment platform for technical hiring. Admins create asse
 ## Architecture
 
 ```
-Frontend (React+Vite)  ←→  Backend (FastAPI)  ←→  Database (Supabase PostgreSQL)
+Frontend (React+Vite)  ←→  Backend (FastAPI)  ←→  Database (MongoDB)
    :5173                       :8000
 ```
 
@@ -23,10 +23,10 @@ source venv/bin/activate  # Windows: venv\Scripts\activate
 # Install dependencies
 pip install -r requirements.txt
 
-# Create .env file with your Supabase credentials
+# Create .env file with your MongoDB connection
 cat > .env << 'EOF'
-SUPABASE_URL=https://khwnbncdlabbqzosvzaj.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=your-service-role-key-from-supabase-dashboard
+MONGODB_URI=mongodb://localhost:27017
+MONGODB_DB=codeassess
 JWT_SECRET=coding-assessment-secret-key-2024
 EOF
 
@@ -85,7 +85,7 @@ Visit: `http://localhost:5173`
 | HTTP | Axios |
 | Routing | React Router v7 |
 | Backend | FastAPI (Python) |
-| Database | Supabase (PostgreSQL) |
+| Database | MongoDB |
 | Auth | JWT (admin) / session (candidate) |
 | Code Execution | subprocess (Python fully supported, others require system dependencies) |
 
@@ -101,7 +101,7 @@ Visit: `http://localhost:5173`
 - **candidate_assessments** - Tracks assessment participation
 - **submissions** - Code submissions with scores
 
-All tables have RLS enabled for security.
+MongoDB collections are created automatically on first insert. The backend creates indexes for admin usernames, candidate emails, assessment participation, and submission lookups.
 
 ---
 
@@ -132,8 +132,8 @@ Example: 8/10 test cases pass on a 20-mark question → Score: 16
 ## Troubleshooting
 
 **Backend won't connect?**
-- Ensure `SUPABASE_SERVICE_ROLE_KEY` is in `backend/.env`
-- Check Supabase dashboard > Settings > API for service role key
+- Ensure MongoDB is running and `MONGODB_URI` is set in `backend/.env`
+- For local development, `mongodb://localhost:27017` is the default connection
 
 **Admin login fails?**
 - Run the setup endpoint again:

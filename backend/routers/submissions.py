@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException
-from database import supabase
+from database import db, now_iso, serialize_doc, serialize_many, with_ids
 from schemas import RunCodeRequest, SubmitCodeRequest
 from executor.code_runner import execute_code
 
@@ -32,16 +32,15 @@ def submit_code(body: SubmitCodeRequest):
                 detail=f"Missing required submit field(s): {', '.join(missing_fields)}",
             )
 
-        tc_res = supabase.table("test_cases").select("*").eq("question_id", body.question_id).execute()
-        test_cases = tc_res.data
+        test_cases = serialize_many(db.test_cases.find({"question_id": body.question_id}).sort("created_at", 1))
 
         if not test_cases:
             raise HTTPException(status_code=400, detail="No test cases found")
 
-        q_res = supabase.table("questions").select("marks").eq("id", body.question_id).execute()
-        if not q_res.data:
+        question = serialize_doc(db.questions.find_one({"id": body.question_id}, {"marks": 1, "assessment_id": 1}))
+        if not question:
             raise HTTPException(status_code=404, detail="Question not found")
-        marks = q_res.data[0]["marks"]
+        marks = question["marks"]
 
         passed = 0
         failed = 0
@@ -74,14 +73,18 @@ def submit_code(body: SubmitCodeRequest):
         submission_data = {
             "candidate_id": body.candidate_id,
             "question_id": body.question_id,
+            "assessment_id": body.assessment_id,
             "language": body.language,
             "code": body.code,
             "score": score,
             "passed_count": passed,
             "failed_count": failed,
+            "submitted_at": now_iso(),
+            "created_at": now_iso(),
         }
 
-        sub_res = supabase.table("submissions").insert(submission_data).execute()
+        submission_doc = with_ids(submission_data)
+        db.submissions.insert_one(submission_doc)
 
         return {
             "score": score,
@@ -90,7 +93,7 @@ def submit_code(body: SubmitCodeRequest):
             "total_test_cases": total,
             "marks": marks,
             "results": results,
-            "submission": sub_res.data[0] if sub_res.data else None,
+            "submission": serialize_doc(submission_doc),
         }
     except HTTPException:
         raise

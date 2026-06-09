@@ -1,5 +1,7 @@
 from fastapi import APIRouter, HTTPException
-from database import supabase
+from pymongo.errors import DuplicateKeyError
+
+from database import db, now_iso, serialize_doc, serialize_many, with_ids
 from schemas import CandidateLogin
 
 router = APIRouter()
@@ -7,18 +9,24 @@ router = APIRouter()
 @router.post("/candidate/login")
 def candidate_login(body: CandidateLogin):
     try:
-        existing = supabase.table("candidates").select("*").eq("email", body.email).execute()
-        if existing.data:
-            candidate = existing.data[0]
+        candidate = serialize_doc(db.candidates.find_one({"email": body.email}))
+        if candidate:
             if candidate["name"] != body.name:
-                upd = supabase.table("candidates").update({"name": body.name}).eq("id", candidate["id"]).execute()
-                return upd.data[0]
+                db.candidates.update_one(
+                    {"id": candidate["id"]},
+                    {"$set": {"name": body.name, "updated_at": now_iso()}},
+                )
+                return serialize_doc(db.candidates.find_one({"id": candidate["id"]}))
             return candidate
 
-        res = supabase.table("candidates").insert({"name": body.name, "email": body.email}).execute()
-        if not res.data:
-            raise HTTPException(status_code=500, detail="Failed to create candidate")
-        return res.data[0]
+        payload = with_ids({"name": body.name, "email": body.email, "created_at": now_iso()})
+        db.candidates.insert_one(payload)
+        return serialize_doc(payload)
+    except DuplicateKeyError:
+        candidate = serialize_doc(db.candidates.find_one({"email": body.email}))
+        if candidate:
+            return candidate
+        raise HTTPException(status_code=409, detail="Candidate email already exists")
     except HTTPException:
         raise
     except Exception as e:
@@ -27,17 +35,20 @@ def candidate_login(body: CandidateLogin):
 @router.get("/candidate/assessment/{assessment_id}")
 def get_candidate_assessment(assessment_id: str):
     try:
-        assessment_res = supabase.table("assessments").select("*").eq("id", assessment_id).execute()
-        if not assessment_res.data:
+        assessment = serialize_doc(db.assessments.find_one({"id": assessment_id}))
+        if not assessment:
             raise HTTPException(status_code=404, detail="Assessment not found")
 
-        assessment = assessment_res.data[0]
-        questions_res = supabase.table("questions").select("*").eq("assessment_id", assessment_id).order("created_at").execute()
-        questions = questions_res.data
+        questions = serialize_many(db.questions.find({"assessment_id": assessment_id}).sort("created_at", 1))
 
         for q in questions:
-            visible_tc = supabase.table("test_cases").select("id, input_data, expected_output").eq("question_id", q["id"]).eq("is_hidden", False).execute()
-            q["sample_test_cases"] = visible_tc.data
+            visible_test_cases = serialize_many(
+                db.test_cases.find(
+                    {"question_id": q["id"], "is_hidden": False},
+                    {"id": 1, "input_data": 1, "expected_output": 1},
+                ).sort("created_at", 1)
+            )
+            q["sample_test_cases"] = visible_test_cases
 
         assessment["questions"] = questions
         return assessment
@@ -49,11 +60,27 @@ def get_candidate_assessment(assessment_id: str):
 @router.post("/candidate/start/{assessment_id}")
 def start_assessment(assessment_id: str, candidate_id: str):
     try:
-        existing = supabase.table("candidate_assessments").select("*").eq("candidate_id", candidate_id).eq("assessment_id", assessment_id).execute()
-        if existing.data:
-            return existing.data[0]
+        existing = serialize_doc(
+            db.candidate_assessments.find_one(
+                {"candidate_id": candidate_id, "assessment_id": assessment_id}
+            )
+        )
+        if existing:
+            return existing
 
-        res = supabase.table("candidate_assessments").insert({"candidate_id": candidate_id, "assessment_id": assessment_id}).execute()
-        return res.data[0] if res.data else {}
+        payload = with_ids({
+            "candidate_id": candidate_id,
+            "assessment_id": assessment_id,
+            "started_at": now_iso(),
+            "created_at": now_iso(),
+        })
+        db.candidate_assessments.insert_one(payload)
+        return serialize_doc(payload)
+    except DuplicateKeyError:
+        return serialize_doc(
+            db.candidate_assessments.find_one(
+                {"candidate_id": candidate_id, "assessment_id": assessment_id}
+            )
+        ) or {}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

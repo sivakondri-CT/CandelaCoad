@@ -38,12 +38,11 @@
   - Java (requires JDK)
   - Subprocess-based with 10s timeout
 
-### Database (Supabase PostgreSQL)
-- 7 tables with Row Level Security (RLS)
-- Service role policies for backend access
-- Performance indexes on foreign keys
-- Cascade deletes for data integrity
-- Default admin account: `admin` / `admin123` (after setup)
+### Database (MongoDB)
+- MongoDB collections for admins, assessments, questions, test cases, candidates, assessment starts, and submissions
+- Backend-created indexes for common lookups and unique fields
+- Manual cascade cleanup when assessments or questions are deleted
+- Admin account is created with `POST /admin/setup-password`
 
 ---
 
@@ -70,7 +69,7 @@ project/
 │   └── index.css                 # Tailwind
 ├── backend/                       # FastAPI (Python)
 │   ├── main.py                   # App entry
-│   ├── database.py               # Supabase client
+│   ├── database.py               # MongoDB client and serializers
 │   ├── schemas.py                # Pydantic models
 │   ├── executor/
 │   │   └── code_runner.py        # Code execution
@@ -83,11 +82,8 @@ project/
 │   │   ├── submissions.py        # Code run & submit
 │   │   └── results.py            # Leaderboard & stats
 │   ├── requirements.txt           # Python dependencies
-│   ├── .env                       # Supabase credentials
+│   ├── .env                       # MongoDB and JWT settings
 │   └── README.md                  # Backend docs
-├── supabase/
-│   └── migrations/
-│       └── create_assessment_platform_schema.sql
 ├── vite.config.ts               # Vite + API proxy config
 ├── tailwind.config.js           # TailwindCSS config
 ├── package.json                 # Dependencies
@@ -128,18 +124,18 @@ project/
 4. **Security**
    - JWT authentication for admin
    - Session-based for candidates
-   - Row Level Security on database
-   - Service role authorization
+   - Password-hashed admin accounts
+   - MongoDB unique indexes for admin usernames and candidate emails
    - Code execution timeout (10s)
 
 ---
 
 ## Next Steps
 
-1. **Set backend Supabase credentials:**
+1. **Set backend MongoDB connection:**
    ```bash
    cd backend
-   # Edit .env with SUPABASE_SERVICE_ROLE_KEY from dashboard
+   # Edit .env if your MongoDB is not running on mongodb://localhost:27017
    ```
 
 2. **Initialize admin account:**
@@ -163,12 +159,12 @@ project/
 
 **Frontend:** Deploy `dist/` folder to Vercel/Netlify  
 **Backend:** Deploy to Heroku/Railway/DigitalOcean  
-**Database:** Supabase handles everything  
+**Database:** MongoDB Atlas or a managed MongoDB host  
 
 Set environment variables on backend host:
 ```
-SUPABASE_URL=...
-SUPABASE_SERVICE_ROLE_KEY=...
+MONGODB_URI=...
+MONGODB_DB=codeassess
 JWT_SECRET=...
 ```
 
