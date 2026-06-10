@@ -1,12 +1,59 @@
-from fastapi import APIRouter, HTTPException
+import os
+import time
+from collections import defaultdict, deque
+from threading import Lock
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
 from database import db, now_iso, serialize_doc, serialize_many, with_ids
 from schemas import RunCodeRequest, SubmitCodeRequest
 from executor.code_runner import execute_code
 
 router = APIRouter()
 
+RUN_RATE_LIMIT_MAX = int(os.getenv("RUN_RATE_LIMIT_MAX", "6"))
+RUN_RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("RUN_RATE_LIMIT_WINDOW_SECONDS", "60"))
+run_attempts = defaultdict(deque)
+run_rate_limit_lock = Lock()
+
+def run_limit_key(request: Request, body: RunCodeRequest) -> str:
+    client_host = request.client.host if request.client else "unknown"
+    candidate_key = body.candidate_id.strip() or client_host
+    question_key = body.question_id.strip() or "unknown-question"
+    return f"{candidate_key}:{question_key}:{body.language}"
+
+def check_run_rate_limit(request: Request, body: RunCodeRequest) -> int:
+    now = time.monotonic()
+    cutoff = now - RUN_RATE_LIMIT_WINDOW_SECONDS
+    key = run_limit_key(request, body)
+
+    with run_rate_limit_lock:
+        attempts = run_attempts[key]
+        while attempts and attempts[0] <= cutoff:
+            attempts.popleft()
+
+        if len(attempts) >= RUN_RATE_LIMIT_MAX:
+            return max(1, int(RUN_RATE_LIMIT_WINDOW_SECONDS - (now - attempts[0])))
+
+        attempts.append(now)
+        return 0
+
 @router.post("/run")
-def run_code(body: RunCodeRequest):
+def run_code(request: Request, body: RunCodeRequest):
+    retry_after = check_run_rate_limit(request, body)
+    if retry_after:
+        return JSONResponse(
+            status_code=429,
+            headers={"Retry-After": str(retry_after)},
+            content={
+                "output": "",
+                "error": f"Run limit reached. Please wait {retry_after} second(s) before running again.",
+                "execution_time": 0,
+                "passed": False,
+                "retry_after": retry_after,
+            },
+        )
+
     try:
         output, exec_time, error = execute_code(body.language, body.code, body.input_data)
         return {

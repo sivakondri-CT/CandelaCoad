@@ -52,6 +52,15 @@ class RunCodeRequest(BaseModel):
     code: str
     language: str
     input_data: str = ""
+    candidate_id: str = ""
+    question_id: str = ""
+
+    @field_validator("code", "language", "input_data", "candidate_id", "question_id", mode="before")
+    @classmethod
+    def stringify_run_values(cls, value):
+        if value is None:
+            return ""
+        return str(value)
 
 class SubmitCodeRequest(BaseModel):
     candidate_id: str = ""

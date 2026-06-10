@@ -46,7 +46,13 @@ export const getCandidateAssessment = (assessmentId: string) =>
 export const startAssessment = (assessmentId: string, candidateId: string) =>
   api.post(`/candidate/start/${assessmentId}?candidate_id=${candidateId}`);
 
-export const runCode = (data: { code: string; language: string; input_data: string }) =>
+export const runCode = (data: {
+  code: string;
+  language: string;
+  input_data: string;
+  candidate_id?: string;
+  question_id?: string;
+}) =>
   api.post('/run', data);
 export const submitCode = (data: {
   candidate_id: string;
