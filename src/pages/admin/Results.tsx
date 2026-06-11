@@ -196,10 +196,10 @@ const Results: React.FC = () => {
                         <div>
                           <p className="font-semibold text-slate-900">{question.question_title}</p>
                           <p className="mt-1 text-xs text-slate-500">
-                            Latest attempt: {question.language || 'Unknown language'} · Passed {question.passed_count}, Failed {question.failed_count}
+                            Scored attempt: {question.language || 'Unknown language'} · Passed {question.passed_count}, Failed {question.failed_count}
                           </p>
                           <p className="mt-1 text-xs text-slate-500">
-                            {question.attempt_count} attempt{question.attempt_count === 1 ? '' : 's'} · {formatDate(question.submitted_at)}
+                            Best of {question.attempt_count} attempt{question.attempt_count === 1 ? '' : 's'} · {formatDate(question.submitted_at)}
                           </p>
                         </div>
                         <span className="rounded bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700">
@@ -212,7 +212,7 @@ const Results: React.FC = () => {
                       {question.attempts.length > 1 && (
                         <details className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
                           <summary className="cursor-pointer text-xs font-semibold text-slate-700">
-                            View all attempts
+                            View all attempts, newest first
                           </summary>
                           <div className="mt-3 space-y-3">
                             {question.attempts.map((attempt, index) => (

@@ -6,6 +6,9 @@ router = APIRouter()
 def submission_timestamp(submission):
     return submission.get("submitted_at") or submission.get("created_at") or ""
 
+def best_attempt_key(attempt):
+    return (attempt.get("score", 0), submission_timestamp(attempt))
+
 @router.get("/results")
 def get_results():
     try:
@@ -67,16 +70,18 @@ def get_results():
             question_results = []
 
             for attempts in data["attempts_by_question"].values():
-                sorted_attempts = sorted(attempts, key=submission_timestamp, reverse=True)
-                latest_attempt = {
-                    **sorted_attempts[0],
-                    "attempt_count": len(sorted_attempts),
-                    "attempts": sorted_attempts,
+                latest_first_attempts = sorted(attempts, key=submission_timestamp, reverse=True)
+                best_attempt = max(attempts, key=best_attempt_key)
+                question_result = {
+                    **best_attempt,
+                    "attempt_count": len(latest_first_attempts),
+                    "attempts": latest_first_attempts,
+                    "scoring_policy": "best_attempt",
                 }
 
-                total_score += latest_attempt["score"]
-                total_marks += latest_attempt["marks"]
-                question_results.append(latest_attempt)
+                total_score += question_result["score"]
+                total_marks += question_result["marks"]
+                question_results.append(question_result)
 
             question_results.sort(key=lambda result: result["question_title"])
             percentage = round((total_score / total_marks) * 100, 1) if total_marks > 0 else 0

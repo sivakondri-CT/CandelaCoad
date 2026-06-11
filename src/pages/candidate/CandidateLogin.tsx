@@ -69,13 +69,15 @@ const CandidateLogin: React.FC = () => {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} className="space-y-4" autoComplete="off">
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1.5">Full Name *</label>
               <div className="relative">
                 <User className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4" />
                 <input
                   type="text"
+                  name="candidate_name_no_autofill"
+                  autoComplete="off"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="John Doe"
@@ -91,6 +93,8 @@ const CandidateLogin: React.FC = () => {
                 <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4" />
                 <input
                   type="email"
+                  name="candidate_email_no_autofill"
+                  autoComplete="off"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="john@example.com"
@@ -104,6 +108,8 @@ const CandidateLogin: React.FC = () => {
               <label className="block text-sm font-medium text-slate-700 mb-1.5">Assessment ID *</label>
               <input
                 type="text"
+                name="assessment_id_no_autofill"
+                autoComplete="off"
                 value={assessmentId}
                 onChange={(e) => setAssessmentId(e.target.value)}
                 list="assessment-options"

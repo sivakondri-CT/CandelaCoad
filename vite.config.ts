@@ -13,6 +13,14 @@ export default defineConfig({
     exclude: ['lucide-react'],
   },
   server: {
+    host: '0.0.0.0',
+    port: 5173,
+
+    allowedHosts: [
+      'candela.exam',
+      'exam.local',
+      '192.168.200.51'
+    ],
     proxy: {
       '/admin': {
         target: 'http://localhost:8000',

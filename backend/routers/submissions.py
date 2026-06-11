@@ -1,6 +1,7 @@
 import os
 import time
 from collections import defaultdict, deque
+from datetime import datetime, timezone
 from threading import Lock
 
 from fastapi import APIRouter, HTTPException, Request
@@ -13,8 +14,65 @@ router = APIRouter()
 
 RUN_RATE_LIMIT_MAX = int(os.getenv("RUN_RATE_LIMIT_MAX", "6"))
 RUN_RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("RUN_RATE_LIMIT_WINDOW_SECONDS", "60"))
+SUBMIT_RATE_LIMIT_MAX = int(os.getenv("SUBMIT_RATE_LIMIT_MAX", "3"))
+SUBMIT_RATE_LIMIT_WINDOW_SECONDS = int(os.getenv("SUBMIT_RATE_LIMIT_WINDOW_SECONDS", "60"))
+SUBMIT_GRACE_SECONDS = int(os.getenv("SUBMIT_GRACE_SECONDS", "15"))
+MAX_CODE_CHARS = int(os.getenv("MAX_CODE_CHARS", "50000"))
+MAX_RUN_INPUT_CHARS = int(os.getenv("MAX_RUN_INPUT_CHARS", "10000"))
 run_attempts = defaultdict(deque)
+submit_attempts = defaultdict(deque)
 run_rate_limit_lock = Lock()
+submit_rate_limit_lock = Lock()
+
+def validate_code_size(code: str) -> None:
+    if len(code) > MAX_CODE_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Code is too large. Limit is {MAX_CODE_CHARS} characters.",
+        )
+
+def validate_run_input_size(input_data: str) -> None:
+    if len(input_data) > MAX_RUN_INPUT_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Run input is too large. Limit is {MAX_RUN_INPUT_CHARS} characters.",
+        )
+
+def parse_iso_datetime(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+def ensure_assessment_open(candidate_id: str, assessment_id: str, grace_seconds: int = 0) -> None:
+    assessment = serialize_doc(db.assessments.find_one({"id": assessment_id}, {"duration": 1}))
+    if not assessment:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+
+    start_record = serialize_doc(
+        db.candidate_assessments.find_one(
+            {"candidate_id": candidate_id, "assessment_id": assessment_id},
+            {"started_at": 1, "created_at": 1, "finished_at": 1},
+        )
+    )
+    if not start_record:
+        raise HTTPException(status_code=403, detail="Assessment has not been started for this candidate")
+    if start_record.get("finished_at"):
+        raise HTTPException(status_code=403, detail="This assessment has already been ended")
+
+    duration_seconds = max(0, int(assessment.get("duration") or 0) * 60)
+    if duration_seconds <= 0:
+        return
+
+    started_at = start_record.get("started_at") or start_record.get("created_at")
+    try:
+        started_time = parse_iso_datetime(started_at)
+    except Exception:
+        raise HTTPException(status_code=500, detail="Assessment start time is invalid")
+
+    elapsed_seconds = (datetime.now(timezone.utc) - started_time).total_seconds()
+    if elapsed_seconds > duration_seconds + grace_seconds:
+        raise HTTPException(status_code=403, detail="Assessment time has ended")
 
 def run_limit_key(request: Request, body: RunCodeRequest) -> str:
     client_host = request.client.host if request.client else "unknown"
@@ -38,8 +96,35 @@ def check_run_rate_limit(request: Request, body: RunCodeRequest) -> int:
         attempts.append(now)
         return 0
 
+def submit_limit_key(body: SubmitCodeRequest) -> str:
+    return f"{body.candidate_id.strip()}:{body.assessment_id.strip()}:{body.question_id.strip()}:{body.language}"
+
+def check_submit_rate_limit(body: SubmitCodeRequest) -> int:
+    now = time.monotonic()
+    cutoff = now - SUBMIT_RATE_LIMIT_WINDOW_SECONDS
+    key = submit_limit_key(body)
+
+    with submit_rate_limit_lock:
+        attempts = submit_attempts[key]
+        while attempts and attempts[0] <= cutoff:
+            attempts.popleft()
+
+        if len(attempts) >= SUBMIT_RATE_LIMIT_MAX:
+            return max(1, int(SUBMIT_RATE_LIMIT_WINDOW_SECONDS - (now - attempts[0])))
+
+        attempts.append(now)
+        return 0
+
 @router.post("/run")
 def run_code(request: Request, body: RunCodeRequest):
+    validate_code_size(body.code)
+    validate_run_input_size(body.input_data)
+
+    if body.candidate_id.strip() and body.question_id.strip():
+        question = serialize_doc(db.questions.find_one({"id": body.question_id}, {"assessment_id": 1}))
+        if question and question.get("assessment_id"):
+            ensure_assessment_open(body.candidate_id, question["assessment_id"])
+
     retry_after = check_run_rate_limit(request, body)
     if retry_after:
         return JSONResponse(
@@ -62,12 +147,16 @@ def run_code(request: Request, body: RunCodeRequest):
             "execution_time": exec_time,
             "passed": not bool(error),
         }
+    except HTTPException:
+        raise
     except Exception as e:
         return {"output": "", "error": str(e), "execution_time": 0, "passed": False}
 
 @router.post("/submit")
 def submit_code(body: SubmitCodeRequest):
     try:
+        validate_code_size(body.code)
+
         missing_fields = [
             field
             for field in ["candidate_id", "question_id", "assessment_id", "language"]
@@ -79,6 +168,17 @@ def submit_code(body: SubmitCodeRequest):
                 detail=f"Missing required submit field(s): {', '.join(missing_fields)}",
             )
 
+        retry_after = check_submit_rate_limit(body)
+        if retry_after:
+            return JSONResponse(
+                status_code=429,
+                headers={"Retry-After": str(retry_after)},
+                content={
+                    "detail": f"Submit limit reached. Please wait {retry_after} second(s) before submitting again.",
+                    "retry_after": retry_after,
+                },
+            )
+
         test_cases = serialize_many(db.test_cases.find({"question_id": body.question_id}).sort("created_at", 1))
 
         if not test_cases:
@@ -87,6 +187,10 @@ def submit_code(body: SubmitCodeRequest):
         question = serialize_doc(db.questions.find_one({"id": body.question_id}, {"marks": 1, "assessment_id": 1}))
         if not question:
             raise HTTPException(status_code=404, detail="Question not found")
+        if question.get("assessment_id") != body.assessment_id:
+            raise HTTPException(status_code=400, detail="Question does not belong to this assessment")
+        ensure_assessment_open(body.candidate_id, body.assessment_id, SUBMIT_GRACE_SECONDS)
+
         marks = question["marks"]
 
         passed = 0

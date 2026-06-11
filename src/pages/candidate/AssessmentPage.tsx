@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getCandidateAssessment, runCode, startAssessment, submitCode } from '../../services/api';
+import { endAssessment, getCandidateAssessment, runCode, startAssessment, submitCode } from '../../services/api';
 import { useCandidate } from '../../contexts/AuthContext';
-import { ArrowLeft, Clock, Play, Send, Loader2, Code2, Terminal, Copy, RotateCcw, Braces } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Clock, Play, Send, Loader2, Code2, Terminal, Copy, RotateCcw, Braces, Square, Maximize } from 'lucide-react';
 import { Question, TestCase } from '../../types';
 
 const LANGUAGES = [
@@ -21,6 +21,31 @@ const PAIRS: Record<string, string> = {
 };
 
 const CLOSING_PAIRS = new Set(Object.values(PAIRS));
+const TAB_SIZE_BY_LANGUAGE: Record<string, number> = {
+  python: 4,
+  javascript: 2,
+  cpp: 4,
+  java: 4,
+};
+
+const indentForLanguage = (currentLanguage: string) => ' '.repeat(TAB_SIZE_BY_LANGUAGE[currentLanguage] || 4);
+
+const normalizeIndentation = (code: string, currentLanguage: string) =>
+  code.replace(/\t/g, indentForLanguage(currentLanguage));
+
+const MAX_CODE_CHARS = 50_000;
+const MAX_RUN_INPUT_CHARS = 10_000;
+const RUN_COOLDOWN_MS = 5_000;
+const SUBMIT_COOLDOWN_MS = 10_000;
+
+const cooldownSecondsLeft = (lastActionAt: number, cooldownMs: number) => {
+  if (!lastActionAt) {
+    return 0;
+  }
+
+  const remainingMs = cooldownMs - (Date.now() - lastActionAt);
+  return remainingMs > 0 ? Math.ceil(remainingMs / 1000) : 0;
+};
 
 const KEYWORDS: Record<string, Set<string>> = {
   python: new Set([
@@ -218,6 +243,7 @@ const AssessmentPage: React.FC = () => {
   const lineNumberRef = useRef<HTMLDivElement>(null);
   const syntaxHighlightRef = useRef<HTMLPreElement>(null);
   const autoSubmitStartedRef = useRef(false);
+  const fullscreenEnteredRef = useRef(false);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -233,13 +259,44 @@ const AssessmentPage: React.FC = () => {
   const [startedAt, setStartedAt] = useState<string>('');
   const [timeRemaining, setTimeRemaining] = useState<number | null>(null);
   const [assessmentEnded, setAssessmentEnded] = useState(false);
+  const [endingTest, setEndingTest] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenExitCount, setFullscreenExitCount] = useState(0);
+  const [fullscreenWarning, setFullscreenWarning] = useState('');
+  const [lastRunAt, setLastRunAt] = useState(0);
+  const [lastSubmitAt, setLastSubmitAt] = useState(0);
 
   const questions: Question[] = assessment?.questions || [];
   const selectedQuestion = questions.find((q) => q.id === selectedQuestionId) || questions[0] || null;
   const editorKey = selectedQuestion ? `${selectedQuestion.id}:${language}` : '';
+  const indent = indentForLanguage(language);
+  const tabSize = TAB_SIZE_BY_LANGUAGE[language] || 4;
   const selectedCode = editorKey ? codeByQuestion[editorKey] || STARTER_CODE[language] || '' : '';
   const lineNumbers = selectedCode.split('\n').map((_, index) => index + 1);
   const sampleTestCases: TestCase[] = selectedQuestion?.sample_test_cases || [];
+
+  const enterFullscreen = useCallback(async () => {
+    if (!document.fullscreenEnabled) {
+      setFullscreenWarning('Fullscreen mode is not supported in this browser.');
+      return;
+    }
+
+    if (document.fullscreenElement) {
+      fullscreenEnteredRef.current = true;
+      setIsFullscreen(true);
+      setFullscreenWarning('');
+      return;
+    }
+
+    try {
+      await document.documentElement.requestFullscreen();
+      fullscreenEnteredRef.current = true;
+      setIsFullscreen(true);
+      setFullscreenWarning('');
+    } catch {
+      setFullscreenWarning('Fullscreen could not start automatically. Use Enter fullscreen to continue in fullscreen mode.');
+    }
+  }, []);
 
   useEffect(() => {
     if (!candidate) {
@@ -256,7 +313,7 @@ const AssessmentPage: React.FC = () => {
     let cancelled = false;
 
     Promise.all([
-      startAssessment(assessmentId, candidate.id).catch(() => null),
+      startAssessment(assessmentId, candidate.id),
       getCandidateAssessment(assessmentId),
     ])
       .then(([startRes, assessmentRes]) => {
@@ -266,6 +323,9 @@ const AssessmentPage: React.FC = () => {
 
         const data = assessmentRes.data;
         const assessmentStart = startRes?.data?.started_at || startRes?.data?.created_at || '';
+        if (!assessmentStart) {
+          throw new Error('Could not start the assessment timer. Please try again.');
+        }
 
         setStartedAt(assessmentStart);
         setAssessment(data);
@@ -276,7 +336,7 @@ const AssessmentPage: React.FC = () => {
       })
       .catch((loadError) => {
         const detail = loadError?.response?.data?.detail;
-        setError(detail || `Failed to load assessment ${assessmentId}. Please check the assessment ID.`);
+        setError(detail || loadError?.message || `Failed to load assessment ${assessmentId}. Please check the assessment ID.`);
       })
       .finally(() => {
         if (!cancelled) {
@@ -288,6 +348,38 @@ const AssessmentPage: React.FC = () => {
       cancelled = true;
     };
   }, [candidate, navigate, assessmentId]);
+
+  useEffect(() => {
+    if (!assessment || assessmentEnded) {
+      return;
+    }
+
+    enterFullscreen();
+  }, [assessment, assessmentEnded, enterFullscreen]);
+
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+
+      if (active) {
+        fullscreenEnteredRef.current = true;
+        setFullscreenWarning('');
+        return;
+      }
+
+      if (fullscreenEnteredRef.current && assessment && !assessmentEnded) {
+        setFullscreenExitCount((current) => {
+          const nextCount = current + 1;
+          setFullscreenWarning(`Warning: you exited fullscreen mode ${nextCount} time${nextCount === 1 ? '' : 's'}.`);
+          return nextCount;
+        });
+      }
+    };
+
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
+  }, [assessment, assessmentEnded]);
 
   useEffect(() => {
     if (!assessment || !startedAt) {
@@ -342,10 +434,25 @@ const AssessmentPage: React.FC = () => {
       return;
     }
 
+    const normalizedCode = normalizeIndentation(nextCode, language);
+    if (normalizedCode.length > MAX_CODE_CHARS) {
+      setOutput(`Code is too large. Limit is ${MAX_CODE_CHARS.toLocaleString()} characters.`);
+      return;
+    }
+
     setCodeByQuestion((current) => ({
       ...current,
-      [editorKey]: nextCode,
+      [editorKey]: normalizedCode,
     }));
+  };
+
+  const updateSampleInput = (nextInput: string) => {
+    if (nextInput.length > MAX_RUN_INPUT_CHARS) {
+      setOutput(`Run input is too large. Limit is ${MAX_RUN_INPUT_CHARS.toLocaleString()} characters.`);
+      return;
+    }
+
+    setSampleInput(nextInput);
   };
 
   const handleCodeKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -356,7 +463,6 @@ const AssessmentPage: React.FC = () => {
     const target = event.currentTarget;
     const start = target.selectionStart;
     const end = target.selectionEnd;
-    const indent = language === 'javascript' ? '  ' : '    ';
 
     const setCodeAndCursor = (nextCode: string, cursorStart: number, cursorEnd = cursorStart) => {
       updateSelectedCode(nextCode);
@@ -373,17 +479,20 @@ const AssessmentPage: React.FC = () => {
       const lineEnd = selectedCode.indexOf('\n', end);
       const selectionEnd = lineEnd === -1 ? selectedCode.length : lineEnd;
       const selectedBlock = selectedCode.slice(lineStart, selectionEnd);
+      const isMultiLineSelection = start !== end && selectedCode.slice(start, end).includes('\n');
 
       if (event.shiftKey) {
-        const outdentedBlock = selectedBlock.replace(new RegExp(`^ {1,${indent.length}}`, 'gm'), '');
-        const removedBeforeCursor = selectedCode.slice(lineStart, start).length - selectedCode.slice(lineStart, start).replace(new RegExp(`^ {1,${indent.length}}`, 'gm'), '').length;
+        const outdentPattern = new RegExp(`^( {1,${indent.length}}|\\t)`, 'gm');
+        const outdentedBlock = selectedBlock.replace(outdentPattern, '');
+        const beforeCursorBlock = selectedCode.slice(lineStart, start);
+        const removedBeforeCursor = beforeCursorBlock.length - beforeCursorBlock.replace(outdentPattern, '').length;
         const removedInSelection = selectedBlock.length - outdentedBlock.length;
         const nextCode = `${selectedCode.slice(0, lineStart)}${outdentedBlock}${selectedCode.slice(selectionEnd)}`;
         setCodeAndCursor(nextCode, Math.max(lineStart, start - removedBeforeCursor), Math.max(lineStart, end - removedInSelection));
         return;
       }
 
-      if (start !== end && selectedCode.slice(start, end).includes('\n')) {
+      if (isMultiLineSelection) {
         const indentedBlock = selectedBlock.replace(/^/gm, indent);
         const nextCode = `${selectedCode.slice(0, lineStart)}${indentedBlock}${selectedCode.slice(selectionEnd)}`;
         setCodeAndCursor(nextCode, start + indent.length, end + (indentedBlock.length - selectedBlock.length));
@@ -393,6 +502,22 @@ const AssessmentPage: React.FC = () => {
       const nextCode = `${selectedCode.slice(0, start)}${indent}${selectedCode.slice(end)}`;
       setCodeAndCursor(nextCode, start + indent.length);
       return;
+    }
+
+    if (event.key === 'Home' && !event.shiftKey) {
+      const lineStart = selectedCode.lastIndexOf('\n', start - 1) + 1;
+      const lineEnd = selectedCode.indexOf('\n', start);
+      const currentLineEnd = lineEnd === -1 ? selectedCode.length : lineEnd;
+      const lineText = selectedCode.slice(lineStart, currentLineEnd);
+      const firstCodeColumn = lineText.search(/\S/);
+
+      if (firstCodeColumn > 0) {
+        event.preventDefault();
+        const smartHome = lineStart + firstCodeColumn;
+        const nextCursor = start === smartHome ? lineStart : smartHome;
+        setCodeAndCursor(selectedCode, nextCursor);
+        return;
+      }
     }
 
     if (event.key === 'Enter') {
@@ -453,6 +578,31 @@ const AssessmentPage: React.FC = () => {
       return;
     }
 
+  };
+
+  const handleCodePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!editorKey) {
+      return;
+    }
+
+    const pastedText = event.clipboardData.getData('text');
+    if (!pastedText.includes('\t')) {
+      return;
+    }
+
+    event.preventDefault();
+    const target = event.currentTarget;
+    const start = target.selectionStart;
+    const end = target.selectionEnd;
+    const normalizedText = normalizeIndentation(pastedText, language);
+    const nextCode = `${selectedCode.slice(0, start)}${normalizedText}${selectedCode.slice(end)}`;
+
+    updateSelectedCode(nextCode);
+    requestAnimationFrame(() => {
+      const nextCursor = start + normalizedText.length;
+      target.selectionStart = nextCursor;
+      target.selectionEnd = nextCursor;
+    });
   };
 
   const resetStarterCode = () => {
@@ -570,7 +720,24 @@ const AssessmentPage: React.FC = () => {
       return;
     }
 
+    if (selectedCode.length > MAX_CODE_CHARS) {
+      setOutput(`Code is too large. Limit is ${MAX_CODE_CHARS.toLocaleString()} characters.`);
+      return;
+    }
+
+    if (sampleInput.length > MAX_RUN_INPUT_CHARS) {
+      setOutput(`Run input is too large. Limit is ${MAX_RUN_INPUT_CHARS.toLocaleString()} characters.`);
+      return;
+    }
+
+    const waitSeconds = cooldownSecondsLeft(lastRunAt, RUN_COOLDOWN_MS);
+    if (waitSeconds) {
+      setOutput(`Please wait ${waitSeconds} second(s) before running again.`);
+      return;
+    }
+
     setRunning(true);
+    setLastRunAt(Date.now());
     setOutput('');
     try {
       const res = await runCode({
@@ -610,7 +777,19 @@ const AssessmentPage: React.FC = () => {
       return;
     }
 
+    if (selectedCode.length > MAX_CODE_CHARS) {
+      setOutput(`Code is too large. Limit is ${MAX_CODE_CHARS.toLocaleString()} characters.`);
+      return;
+    }
+
+    const waitSeconds = cooldownSecondsLeft(lastSubmitAt, SUBMIT_COOLDOWN_MS);
+    if (waitSeconds) {
+      setOutput(`Please wait ${waitSeconds} second(s) before submitting again.`);
+      return;
+    }
+
     setRunning(true);
+    setLastSubmitAt(Date.now());
     try {
       const data = await submitQuestion(selectedQuestionId, selectedCode, language);
       setOutput(
@@ -626,6 +805,40 @@ const AssessmentPage: React.FC = () => {
             : 'Failed to submit'
       );
     } finally {
+      setRunning(false);
+    }
+  };
+
+  const handleEndTest = async () => {
+    if (assessmentEnded || endingTest) {
+      return;
+    }
+
+    if (!candidate?.id || !assessmentId) {
+      setOutput('Candidate session or assessment ID is missing.');
+      return;
+    }
+
+    const confirmed = window.confirm(
+      'End this test now? You will not be able to reopen it, even if time remains.'
+    );
+    if (!confirmed) {
+      return;
+    }
+
+    setEndingTest(true);
+    setRunning(true);
+    try {
+      await autoSubmitRemaining();
+      await endAssessment(assessmentId, candidate.id);
+      setAssessmentEnded(true);
+      setTimeRemaining(0);
+      setOutput('Test ended. You cannot reopen or continue this assessment.');
+    } catch (endError: any) {
+      const detail = endError?.response?.data?.detail;
+      setOutput(typeof detail === 'string' ? detail : 'Failed to end test.');
+    } finally {
+      setEndingTest(false);
       setRunning(false);
     }
   };
@@ -654,20 +867,58 @@ const AssessmentPage: React.FC = () => {
             <p className="text-xs text-slate-400">{candidate.name}</p>
           </div>
         </div>
-        <div
-          className={[
-            'flex items-center gap-2 rounded border px-3 py-2 font-mono text-sm font-semibold',
-            timerDanger
-              ? 'border-red-500/60 bg-red-500/15 text-red-200'
-              : timerWarning
-                ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
-                : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200',
-          ].join(' ')}
-        >
-          {autoSubmitting ? <Loader2 size={15} className="animate-spin" /> : <Clock size={15} />}
-          <span>{assessmentEnded ? 'Time ended' : timerLabel}</span>
+        <div className="flex items-center gap-2">
+          {!isFullscreen && !assessmentEnded && (
+            <button
+              type="button"
+              onClick={enterFullscreen}
+              disabled={!assessment}
+              className="inline-flex items-center gap-2 rounded border border-amber-500/60 bg-amber-500/15 px-3 py-2 text-sm font-semibold text-amber-100 hover:bg-amber-500/25 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              <Maximize size={14} />
+              Enter fullscreen
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleEndTest}
+            disabled={running || assessmentEnded || !assessment}
+            className="inline-flex items-center gap-2 rounded border border-red-500/60 bg-red-500/15 px-3 py-2 text-sm font-semibold text-red-100 hover:bg-red-500/25 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {endingTest ? <Loader2 size={15} className="animate-spin" /> : <Square size={14} />}
+            End Test
+          </button>
+          <div
+            className={[
+              'flex items-center gap-2 rounded border px-3 py-2 font-mono text-sm font-semibold',
+              timerDanger
+                ? 'border-red-500/60 bg-red-500/15 text-red-200'
+                : timerWarning
+                  ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
+                  : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200',
+            ].join(' ')}
+          >
+            {autoSubmitting ? <Loader2 size={15} className="animate-spin" /> : <Clock size={15} />}
+            <span>{assessmentEnded ? 'Time ended' : timerLabel}</span>
+          </div>
         </div>
       </header>
+
+      {assessment && !assessmentEnded && (fullscreenWarning || fullscreenExitCount > 0) && (
+        <div className="border-b border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-amber-100">
+          <div className="flex flex-wrap items-center gap-2">
+            <AlertTriangle size={15} />
+            <span>
+              {fullscreenWarning || `Fullscreen exits: ${fullscreenExitCount}`}
+            </span>
+            {fullscreenExitCount > 0 && (
+              <span className="font-semibold">
+                Exit count: {fullscreenExitCount}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="flex flex-1 flex-col overflow-hidden lg:flex-row">
         <div className="max-h-[42vh] overflow-y-auto border-b border-slate-700 bg-slate-800 p-5 lg:max-h-none lg:w-2/5 lg:min-w-[360px] lg:border-b-0 lg:border-r">
@@ -768,7 +1019,7 @@ const AssessmentPage: React.FC = () => {
                             <button
                               key={testCase.id}
                               type="button"
-                              onClick={() => setSampleInput(testCase.input_data)}
+                              onClick={() => updateSampleInput(testCase.input_data)}
                               disabled={assessmentEnded}
                               className="block w-full rounded border border-slate-700 bg-slate-900/50 p-3 text-left hover:border-blue-500 disabled:cursor-not-allowed disabled:opacity-60"
                             >
@@ -810,6 +1061,12 @@ const AssessmentPage: React.FC = () => {
                   <option key={l.value} value={l.value}>{l.label}</option>
                 ))}
               </select>
+              <div className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-slate-300">
+                Spaces: {tabSize}
+              </div>
+              <div className="rounded border border-slate-700 bg-slate-900 px-2 py-1 font-mono text-xs text-slate-300">
+                Code: {selectedCode.length.toLocaleString()}/{MAX_CODE_CHARS.toLocaleString()}
+              </div>
               <button
                 type="button"
                 onClick={copyCode}
@@ -877,8 +1134,10 @@ const AssessmentPage: React.FC = () => {
                   value={selectedCode}
                   onChange={(e) => updateSelectedCode(e.target.value)}
                   onKeyDown={handleCodeKeyDown}
+                  onPaste={handleCodePaste}
                   onScroll={syncLineNumberScroll}
                   disabled={!selectedQuestion || assessmentEnded}
+                  style={{ tabSize }}
                   className="absolute inset-0 h-full w-full resize-none overflow-auto bg-transparent px-4 py-3 font-mono text-sm leading-6 text-transparent caret-blue-300 outline-none selection:bg-blue-500/30 placeholder:text-slate-500 disabled:cursor-not-allowed"
                   placeholder={selectedQuestion ? 'Write your code here...' : 'Load an assessment question before writing code.'}
                   spellCheck="false"
@@ -895,10 +1154,10 @@ const AssessmentPage: React.FC = () => {
               <label className="mb-2 block text-xs font-medium text-slate-400">Run input</label>
               <textarea
                 value={sampleInput}
-                onChange={(e) => setSampleInput(e.target.value)}
+                onChange={(e) => updateSampleInput(e.target.value)}
                 disabled={!selectedQuestion || assessmentEnded}
                 className="h-[calc(100%-1.5rem)] w-full resize-none rounded border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs leading-5 text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:cursor-not-allowed disabled:text-slate-500"
-                placeholder="Input for Run"
+                placeholder={`Input for Run (${MAX_RUN_INPUT_CHARS.toLocaleString()} character limit)`}
                 spellCheck="false"
               />
             </div>

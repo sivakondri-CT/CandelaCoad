@@ -82,6 +82,7 @@ export interface QuestionAttempt {
 
 export interface QuestionResult extends QuestionAttempt {
   attempt_count: number;
+  scoring_policy?: string;
   attempts: QuestionAttempt[];
 }
 
