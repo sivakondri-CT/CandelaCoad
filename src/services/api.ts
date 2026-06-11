@@ -45,6 +45,8 @@ export const getCandidateAssessment = (assessmentId: string) =>
   api.get(`/candidate/assessment/${assessmentId}`);
 export const startAssessment = (assessmentId: string, candidateId: string) =>
   api.post(`/candidate/start/${assessmentId}?candidate_id=${candidateId}`);
+export const recordFullscreenExit = (assessmentId: string, candidateId: string, count: number) =>
+  api.post(`/candidate/fullscreen-exit/${assessmentId}?candidate_id=${candidateId}&count=${count}`);
 export const endAssessment = (assessmentId: string, candidateId: string) =>
   api.post(`/candidate/end/${assessmentId}?candidate_id=${candidateId}`);
 

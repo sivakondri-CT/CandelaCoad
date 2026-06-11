@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { endAssessment, getCandidateAssessment, runCode, startAssessment, submitCode } from '../../services/api';
+import { endAssessment, getCandidateAssessment, recordFullscreenExit, runCode, startAssessment, submitCode } from '../../services/api';
 import { useCandidate } from '../../contexts/AuthContext';
 import { AlertTriangle, ArrowLeft, Clock, Play, Send, Loader2, Code2, Terminal, Copy, RotateCcw, Braces, Square, Maximize } from 'lucide-react';
 import { Question, TestCase } from '../../types';
@@ -328,6 +328,8 @@ const AssessmentPage: React.FC = () => {
         }
 
         setStartedAt(assessmentStart);
+        const savedFullscreenExitCount = Number(startRes?.data?.fullscreen_exit_count || 0);
+        setFullscreenExitCount(savedFullscreenExitCount);
         setAssessment(data);
         const questionList = data.questions || [];
         if (questionList.length) {
@@ -372,6 +374,13 @@ const AssessmentPage: React.FC = () => {
         setFullscreenExitCount((current) => {
           const nextCount = current + 1;
           setFullscreenWarning(`Warning: you exited fullscreen mode ${nextCount} time${nextCount === 1 ? '' : 's'}.`);
+          if (candidate?.id && assessmentId) {
+            recordFullscreenExit(assessmentId, candidate.id, nextCount).catch(() => {
+              setFullscreenWarning(
+                `Warning: you exited fullscreen mode ${nextCount} time${nextCount === 1 ? '' : 's'}. Could not save the exit count.`
+              );
+            });
+          }
           return nextCount;
         });
       }
@@ -379,7 +388,7 @@ const AssessmentPage: React.FC = () => {
 
     document.addEventListener('fullscreenchange', handleFullscreenChange);
     return () => document.removeEventListener('fullscreenchange', handleFullscreenChange);
-  }, [assessment, assessmentEnded]);
+  }, [assessment, assessmentEnded, assessmentId, candidate?.id]);
 
   useEffect(() => {
     if (!assessment || !startedAt) {
@@ -854,9 +863,11 @@ const AssessmentPage: React.FC = () => {
   const timerDanger = timeRemaining !== null && timeRemaining <= 60;
   const timerWarning = timeRemaining !== null && timeRemaining > 60 && timeRemaining <= 300;
   const timerLabel = timeRemaining === null ? '--:--' : formatTime(timeRemaining);
+  const showFullscreenLock = Boolean(assessment && !assessmentEnded && !isFullscreen && fullscreenExitCount > 0);
 
   return (
-    <div className="min-h-screen bg-slate-900 flex flex-col text-white">
+    <div className="relative min-h-screen bg-slate-900 text-white">
+      <div className={`flex min-h-screen flex-col transition ${showFullscreenLock ? 'pointer-events-none select-none blur-sm' : ''}`}>
       <header className="bg-slate-800 border-b border-slate-700 px-4 py-3 flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="w-7 h-7 bg-blue-600 rounded-lg flex items-center justify-center">
@@ -1173,6 +1184,39 @@ const AssessmentPage: React.FC = () => {
           </div>
         </div>
       </div>
+      </div>
+
+      {showFullscreenLock && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 px-4">
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="fullscreen-lock-title"
+            className="w-full max-w-md rounded-lg border border-amber-400/40 bg-slate-900 p-6 text-center shadow-2xl"
+          >
+            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-amber-500/15 text-amber-200">
+              <AlertTriangle size={24} />
+            </div>
+            <h2 id="fullscreen-lock-title" className="text-lg font-bold text-white">
+              Return to fullscreen
+            </h2>
+            <p className="mt-3 text-sm leading-6 text-slate-300">
+              You exited fullscreen mode. The assessment screen will remain blurred until fullscreen mode is restored.
+            </p>
+            <p className="mt-3 text-sm font-semibold text-amber-100">
+              Exit count: {fullscreenExitCount}
+            </p>
+            <button
+              type="button"
+              onClick={enterFullscreen}
+              className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded bg-amber-500 px-4 py-3 text-sm font-bold text-slate-950 hover:bg-amber-400"
+            >
+              <Maximize size={16} />
+              Enter fullscreen
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

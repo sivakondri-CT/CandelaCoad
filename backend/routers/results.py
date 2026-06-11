@@ -1,3 +1,5 @@
+from collections import defaultdict
+
 from fastapi import APIRouter, HTTPException
 from database import db, serialize_many
 
@@ -23,13 +25,24 @@ def get_results():
             q["id"]: q
             for q in serialize_many(db.questions.find({}, {"id": 1, "assessment_id": 1, "title": 1, "marks": 1}))
         }
+        questions_by_assessment = defaultdict(list)
+        for question in questions.values():
+            questions_by_assessment[question.get("assessment_id")].append(question)
 
         assessment_map = {
             a["id"]: a["title"]
             for a in serialize_many(db.assessments.find({}, {"id": 1, "title": 1}))
         }
+        candidate_assessments = {
+            f"{item.get('candidate_id')}_{item.get('assessment_id')}": item
+            for item in serialize_many(
+                db.candidate_assessments.find(
+                    {},
+                    {"candidate_id": 1, "assessment_id": 1, "fullscreen_exit_count": 1},
+                )
+            )
+        }
 
-        from collections import defaultdict
         candidate_assessment_scores = defaultdict(
             lambda: {
                 "candidate": None,
@@ -66,7 +79,8 @@ def get_results():
         results = []
         for data in candidate_assessment_scores.values():
             total_score = 0
-            total_marks = 0
+            assessment_questions = questions_by_assessment.get(data["assessment_id"], [])
+            total_marks = sum(question.get("marks", 0) for question in assessment_questions)
             question_results = []
 
             for attempts in data["attempts_by_question"].values():
@@ -80,8 +94,28 @@ def get_results():
                 }
 
                 total_score += question_result["score"]
-                total_marks += question_result["marks"]
                 question_results.append(question_result)
+
+            submitted_question_ids = {result["question_id"] for result in question_results}
+            for question in assessment_questions:
+                if question.get("id") in submitted_question_ids:
+                    continue
+
+                question_results.append({
+                    "submission_id": None,
+                    "question_id": question.get("id"),
+                    "question_title": question.get("title", "Unknown question"),
+                    "language": "",
+                    "code": "",
+                    "score": 0,
+                    "marks": question.get("marks", 0),
+                    "passed_count": 0,
+                    "failed_count": 0,
+                    "submitted_at": None,
+                    "attempt_count": 0,
+                    "attempts": [],
+                    "scoring_policy": "not_submitted",
+                })
 
             question_results.sort(key=lambda result: result["question_title"])
             percentage = round((total_score / total_marks) * 100, 1) if total_marks > 0 else 0
@@ -92,6 +126,9 @@ def get_results():
                 "candidate_email": data["candidate"].get("email", "") if data["candidate"] else "",
                 "assessment_id": data["assessment_id"],
                 "assessment_title": assessment_map.get(data["assessment_id"], "Unknown"),
+                "fullscreen_exit_count": candidate_assessments.get(
+                    f"{data['candidate_id']}_{data['assessment_id']}", {}
+                ).get("fullscreen_exit_count", 0),
                 "total_score": total_score,
                 "total_marks": total_marks,
                 "percentage": percentage,

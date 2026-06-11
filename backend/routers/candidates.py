@@ -73,6 +73,7 @@ def start_assessment(assessment_id: str, candidate_id: str):
         payload = with_ids({
             "candidate_id": candidate_id,
             "assessment_id": assessment_id,
+            "fullscreen_exit_count": 0,
             "started_at": now_iso(),
             "created_at": now_iso(),
         })
@@ -87,6 +88,38 @@ def start_assessment(assessment_id: str, candidate_id: str):
         if existing.get("finished_at"):
             raise HTTPException(status_code=403, detail="This assessment has already been ended for this candidate")
         return existing
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@router.post("/candidate/fullscreen-exit/{assessment_id}")
+def record_fullscreen_exit(assessment_id: str, candidate_id: str, count: int):
+    try:
+        if count < 0:
+            raise HTTPException(status_code=400, detail="Fullscreen exit count cannot be negative")
+
+        existing = serialize_doc(
+            db.candidate_assessments.find_one(
+                {"candidate_id": candidate_id, "assessment_id": assessment_id}
+            )
+        )
+        if not existing:
+            raise HTTPException(status_code=403, detail="Assessment has not been started for this candidate")
+
+        db.candidate_assessments.update_one(
+            {"candidate_id": candidate_id, "assessment_id": assessment_id},
+            {
+                "$max": {"fullscreen_exit_count": count},
+                "$set": {"updated_at": now_iso()},
+            },
+        )
+
+        return serialize_doc(
+            db.candidate_assessments.find_one(
+                {"candidate_id": candidate_id, "assessment_id": assessment_id}
+            )
+        )
     except HTTPException:
         raise
     except Exception as e:

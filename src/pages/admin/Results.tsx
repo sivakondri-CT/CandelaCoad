@@ -142,6 +142,7 @@ const Results: React.FC = () => {
                       <th className="px-4 py-3">Assessment</th>
                       <th className="px-4 py-3">Score</th>
                       <th className="px-4 py-3">Percent</th>
+                      <th className="px-4 py-3">Fullscreen Exits</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -167,6 +168,18 @@ const Results: React.FC = () => {
                               {result.percentage}%
                             </span>
                           </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={[
+                                'rounded px-2 py-1 text-xs font-semibold',
+                                result.fullscreen_exit_count > 0
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-emerald-50 text-emerald-700',
+                              ].join(' ')}
+                            >
+                              {result.fullscreen_exit_count}
+                            </span>
+                          </td>
                         </tr>
                       );
                     })}
@@ -183,10 +196,11 @@ const Results: React.FC = () => {
                   <p className="text-sm text-slate-600">{selectedResult.assessment_title}</p>
                 </div>
 
-                <div className="mb-5 grid grid-cols-3 gap-3 text-center">
+                <div className="mb-5 grid grid-cols-2 gap-3 text-center sm:grid-cols-4">
                   <Metric label="Score" value={`${selectedResult.total_score}/${selectedResult.total_marks}`} />
                   <Metric label="Percent" value={`${selectedResult.percentage}%`} />
                   <Metric label="Rank" value={`#${selectedResult.rank}`} />
+                  <Metric label="Fullscreen Exits" value={`${selectedResult.fullscreen_exit_count}`} />
                 </div>
 
                 <div className="space-y-4">
@@ -195,12 +209,18 @@ const Results: React.FC = () => {
                       <div className="mb-3 flex items-start justify-between gap-3">
                         <div>
                           <p className="font-semibold text-slate-900">{question.question_title}</p>
-                          <p className="mt-1 text-xs text-slate-500">
-                            Scored attempt: {question.language || 'Unknown language'} · Passed {question.passed_count}, Failed {question.failed_count}
-                          </p>
-                          <p className="mt-1 text-xs text-slate-500">
-                            Best of {question.attempt_count} attempt{question.attempt_count === 1 ? '' : 's'} · {formatDate(question.submitted_at)}
-                          </p>
+                          {question.attempt_count > 0 ? (
+                            <>
+                              <p className="mt-1 text-xs text-slate-500">
+                                Scored attempt: {question.language || 'Unknown language'} · Passed {question.passed_count}, Failed {question.failed_count}
+                              </p>
+                              <p className="mt-1 text-xs text-slate-500">
+                                Best of {question.attempt_count} attempt{question.attempt_count === 1 ? '' : 's'} · {formatDate(question.submitted_at)}
+                              </p>
+                            </>
+                          ) : (
+                            <p className="mt-1 text-xs font-semibold text-amber-600">Not submitted</p>
+                          )}
                         </div>
                         <span className="rounded bg-blue-50 px-2 py-1 text-xs font-semibold text-blue-700">
                           {question.score}/{question.marks}

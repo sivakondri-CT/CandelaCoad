@@ -1,25 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { candidateLogin, getAssessment, getAssessments } from '../../services/api';
+import { candidateLogin, getAssessment } from '../../services/api';
 import { useCandidate } from '../../contexts/AuthContext';
 import { Code2, User, Mail, AlertCircle, Loader2, ArrowRight } from 'lucide-react';
-import { Assessment } from '../../types';
 
 const CandidateLogin: React.FC = () => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [assessmentId, setAssessmentId] = useState('');
-  const [assessments, setAssessments] = useState<Assessment[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const { setCandidate } = useCandidate();
   const navigate = useNavigate();
-
-  useEffect(() => {
-    getAssessments()
-      .then((res) => setAssessments(res.data || []))
-      .catch(() => setAssessments([]));
-  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -112,20 +104,10 @@ const CandidateLogin: React.FC = () => {
                 autoComplete="off"
                 value={assessmentId}
                 onChange={(e) => setAssessmentId(e.target.value)}
-                list="assessment-options"
-                placeholder="Enter the assessment ID"
+                placeholder="Paste the assessment ID"
                 required
                 className="w-full border border-slate-300 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent font-mono"
               />
-              {assessments.length > 0 && (
-                <datalist id="assessment-options">
-                  {assessments.map((assessment) => (
-                    <option key={assessment.id} value={assessment.id}>
-                      {assessment.title}
-                    </option>
-                  ))}
-                </datalist>
-              )}
             </div>
 
             <button

@@ -68,7 +68,7 @@ export interface Submission {
 }
 
 export interface QuestionAttempt {
-  submission_id: string;
+  submission_id: string | null;
   question_id: string;
   question_title: string;
   language: string;
@@ -77,7 +77,7 @@ export interface QuestionAttempt {
   marks: number;
   passed_count: number;
   failed_count: number;
-  submitted_at?: string;
+  submitted_at?: string | null;
 }
 
 export interface QuestionResult extends QuestionAttempt {
@@ -92,6 +92,7 @@ export interface ResultEntry {
   candidate_email: string;
   assessment_id: string;
   assessment_title: string;
+  fullscreen_exit_count: number;
   total_score: number;
   total_marks: number;
   percentage: number;
