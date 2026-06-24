@@ -33,6 +33,56 @@ const indentForLanguage = (currentLanguage: string) => ' '.repeat(TAB_SIZE_BY_LA
 const normalizeIndentation = (code: string, currentLanguage: string) =>
   code.replace(/\t/g, indentForLanguage(currentLanguage));
 
+const PYTHON_DEDENT_PREFIXES = ['elif', 'else', 'except', 'finally'];
+const PYTHON_FLOW_ENDERS = new Set(['break', 'continue', 'pass', 'raise', 'return']);
+
+const getLineStart = (code: string, position: number) => code.lastIndexOf('\n', Math.max(0, position - 1)) + 1;
+
+const getLineEnd = (code: string, position: number) => {
+  const lineEnd = code.indexOf('\n', position);
+  return lineEnd === -1 ? code.length : lineEnd;
+};
+
+const getIndentText = (line: string) => line.match(/^\s*/)?.[0] || '';
+
+const removeOneIndentLevel = (indentText: string, indentTextToRemove: string) => {
+  if (indentText.endsWith(indentTextToRemove)) {
+    return indentText.slice(0, -indentTextToRemove.length);
+  }
+
+  return indentText.replace(/ {1,4}$/, '');
+};
+
+const stripPythonInlineComment = (line: string) => {
+  let quote: string | null = null;
+
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    const previousChar = line[index - 1];
+
+    if ((char === '"' || char === "'") && previousChar !== '\\') {
+      quote = quote === char ? null : quote || char;
+    }
+
+    if (char === '#' && !quote) {
+      return line.slice(0, index);
+    }
+  }
+
+  return line;
+};
+
+const shouldPythonDedentCurrentLine = (lineBeforeCursor: string) => {
+  const trimmed = lineBeforeCursor.trimStart();
+  return PYTHON_DEDENT_PREFIXES.some((keyword) => trimmed === keyword || trimmed.startsWith(`${keyword} `));
+};
+
+const shouldPythonDedentAfterEnter = (lineBeforeCursor: string) => {
+  const codeOnly = stripPythonInlineComment(lineBeforeCursor).trim();
+  const firstWord = codeOnly.match(/^[A-Za-z_]\w*/)?.[0];
+  return Boolean(firstWord && PYTHON_FLOW_ENDERS.has(firstWord) && !codeOnly.endsWith(':'));
+};
+
 const MAX_CODE_CHARS = 50_000;
 const MAX_RUN_INPUT_CHARS = 10_000;
 const RUN_COOLDOWN_MS = 5_000;
@@ -531,9 +581,8 @@ const AssessmentPage: React.FC = () => {
     if (event.key === 'Tab') {
       event.preventDefault();
 
-      const lineStart = selectedCode.lastIndexOf('\n', start - 1) + 1;
-      const lineEnd = selectedCode.indexOf('\n', end);
-      const selectionEnd = lineEnd === -1 ? selectedCode.length : lineEnd;
+      const lineStart = getLineStart(selectedCode, start);
+      const selectionEnd = getLineEnd(selectedCode, end);
       const selectedBlock = selectedCode.slice(lineStart, selectionEnd);
       const isMultiLineSelection = start !== end && selectedCode.slice(start, end).includes('\n');
 
@@ -561,9 +610,8 @@ const AssessmentPage: React.FC = () => {
     }
 
     if (event.key === 'Home' && !event.shiftKey) {
-      const lineStart = selectedCode.lastIndexOf('\n', start - 1) + 1;
-      const lineEnd = selectedCode.indexOf('\n', start);
-      const currentLineEnd = lineEnd === -1 ? selectedCode.length : lineEnd;
+      const lineStart = getLineStart(selectedCode, start);
+      const currentLineEnd = getLineEnd(selectedCode, start);
       const lineText = selectedCode.slice(lineStart, currentLineEnd);
       const firstCodeColumn = lineText.search(/\S/);
 
@@ -579,16 +627,18 @@ const AssessmentPage: React.FC = () => {
     if (event.key === 'Enter') {
       event.preventDefault();
 
-      const lineStart = selectedCode.lastIndexOf('\n', start - 1) + 1;
+      const lineStart = getLineStart(selectedCode, start);
       const currentLine = selectedCode.slice(lineStart, start);
-      const currentIndent = currentLine.match(/^\s*/)?.[0] || '';
+      const currentIndent = getIndentText(currentLine);
       const trimmedLine = currentLine.trimEnd();
       const nextChar = selectedCode[end] || '';
       const addsBlockIndent =
         (language === 'python' && trimmedLine.endsWith(':')) ||
         (language !== 'python' && /[({\[]$/.test(trimmedLine));
+      const shouldDedentNextLine = language === 'python' && shouldPythonDedentAfterEnter(currentLine);
 
-      const nextIndent = `${currentIndent}${addsBlockIndent ? indent : ''}`;
+      const baseIndent = shouldDedentNextLine ? removeOneIndentLevel(currentIndent, indent) : currentIndent;
+      const nextIndent = `${baseIndent}${addsBlockIndent ? indent : ''}`;
 
       if (addsBlockIndent && ['}', ']', ')'].includes(nextChar)) {
         const insertion = `\n${nextIndent}\n${currentIndent}`;
@@ -604,7 +654,34 @@ const AssessmentPage: React.FC = () => {
       return;
     }
 
+    if (language === 'python' && event.key === ':' && start === end) {
+      const lineStart = getLineStart(selectedCode, start);
+      const currentLine = selectedCode.slice(lineStart, start);
+      const currentIndent = getIndentText(currentLine);
+
+      if (currentIndent && shouldPythonDedentCurrentLine(currentLine)) {
+        event.preventDefault();
+        const nextIndent = removeOneIndentLevel(currentIndent, indent);
+        const currentLineWithoutIndent = currentLine.slice(currentIndent.length);
+        const nextLine = `${nextIndent}${currentLineWithoutIndent}:`;
+        const nextCode = `${selectedCode.slice(0, lineStart)}${nextLine}${selectedCode.slice(end)}`;
+        setCodeAndCursor(nextCode, lineStart + nextLine.length);
+        return;
+      }
+    }
+
     if (event.key === 'Backspace' && start === end && start > 0) {
+      const lineStart = getLineStart(selectedCode, start);
+      const beforeCursorOnLine = selectedCode.slice(lineStart, start);
+
+      if (/^ +$/.test(beforeCursorOnLine)) {
+        const removableSpaces = beforeCursorOnLine.length % indent.length || indent.length;
+        const removeStart = Math.max(lineStart, start - removableSpaces);
+        event.preventDefault();
+        setCodeAndCursor(`${selectedCode.slice(0, removeStart)}${selectedCode.slice(start)}`, removeStart);
+        return;
+      }
+
       const previousChar = selectedCode[start - 1];
       const nextChar = selectedCode[start];
 

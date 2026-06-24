@@ -1,15 +1,34 @@
+import secrets
+
 from fastapi import APIRouter, HTTPException
+from pymongo.errors import DuplicateKeyError
+
 from database import db, id_filter, now_iso, serialize_doc, serialize_many, with_ids
 from schemas import AssessmentCreate
 
 router = APIRouter()
 
+ASSESSMENT_ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+ASSESSMENT_ID_LENGTH = 6
+
+
+def generate_assessment_id() -> str:
+    for _ in range(20):
+        assessment_id = "".join(secrets.choice(ASSESSMENT_ID_ALPHABET) for _ in range(ASSESSMENT_ID_LENGTH))
+        if not db.assessments.find_one({"id": assessment_id}, {"_id": 1}):
+            return assessment_id
+
+    raise RuntimeError("Could not generate a unique assessment ID")
+
+
 @router.post("/assessments")
 def create_assessment(body: AssessmentCreate):
     try:
-        payload = with_ids({**body.model_dump(), "created_at": now_iso()})
+        payload = with_ids({**body.model_dump(), "id": generate_assessment_id(), "created_at": now_iso()})
         db.assessments.insert_one(payload)
         return serialize_doc(payload)
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail="Assessment ID collision. Please try again.")
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 

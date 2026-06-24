@@ -27,7 +27,7 @@ def new_id() -> str:
 def with_ids(data: Dict[str, Any]) -> Dict[str, Any]:
     item = dict(data)
     item_id = item.get("id") or new_id()
-    item["_id"] = ObjectId(item_id)
+    item["_id"] = ObjectId(item_id) if ObjectId.is_valid(item_id) else ObjectId()
     item["id"] = item_id
     return item
 
@@ -55,6 +55,7 @@ def id_filter(item_id: str) -> Dict[str, Any]:
 
 def create_indexes() -> None:
     db.admins.create_index([("username", ASCENDING)], unique=True)
+    db.assessments.create_index([("id", ASCENDING)], unique=True)
     db.assessments.create_index([("created_at", ASCENDING)])
     db.questions.create_index([("assessment_id", ASCENDING), ("created_at", ASCENDING)])
     db.test_cases.create_index([("question_id", ASCENDING), ("created_at", ASCENDING)])

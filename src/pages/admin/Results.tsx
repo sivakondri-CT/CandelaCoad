@@ -273,7 +273,7 @@ const resultKey = (result?: ResultEntry) => {
   return `${result.candidate_id}:${result.assessment_id}`;
 };
 
-const formatDate = (value?: string) => {
+const formatDate = (value?: string | null) => {
   if (!value) {
     return 'Time not recorded';
   }
