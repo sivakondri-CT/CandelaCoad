@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { adminLogin } from '../../services/api';
 import { useAdmin } from '../../contexts/AuthContext';
-import { Code2, Lock, User, AlertCircle, Loader2 } from 'lucide-react';
+import { Lock, User, AlertCircle, Loader2 } from 'lucide-react';
 
 const AdminLogin: React.FC = () => {
   const [username, setUsername] = useState('');
@@ -37,10 +37,12 @@ const AdminLogin: React.FC = () => {
       <div className="w-full max-w-md relative">
         <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-8 shadow-2xl">
           <div className="text-center mb-8">
-            <div className="inline-flex items-center justify-center w-16 h-16 bg-blue-600 rounded-2xl mb-4 shadow-lg shadow-blue-600/30">
-              <Code2 className="w-8 h-8 text-white" />
-            </div>
-            <h1 className="text-2xl font-bold text-white">CodeAssess</h1>
+            <img
+              src="/candela-logo.png"
+              alt="Candela"
+              className="mx-auto mb-4 h-16 w-16 rounded-2xl object-contain shadow-lg shadow-blue-600/30"
+            />
+            <h1 className="text-2xl font-bold text-white">Candela Coding Assessment</h1>
             <p className="text-slate-400 text-sm mt-1">Admin Portal</p>
           </div>
 

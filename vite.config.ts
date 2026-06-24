@@ -15,6 +15,18 @@ export default defineConfig({
   server: {
     host: '0.0.0.0',
     port: 5173,
+    watch: {
+      ignored: [
+        '**/.git/**',
+        '**/.local-tools/**',
+        '**/.local-data/**',
+        '**/backend/venv/**',
+        '**/backend/.venv/**',
+        '**/data/**',
+        '**/dist/**',
+        '**/logs/**',
+      ],
+    },
 
     allowedHosts: [
       'candela.exam',

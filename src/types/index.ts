@@ -29,6 +29,7 @@ export interface TestCase {
   question_id: string;
   input_data: string;
   expected_output: string;
+  explanation?: string;
   is_hidden: boolean;
   created_at?: string;
 }
@@ -43,6 +44,7 @@ export interface QuestionUploadItem {
   test_cases?: Array<{
     input_data?: string;
     expected_output?: string;
+    explanation?: string;
     is_hidden?: boolean;
   }>;
 }

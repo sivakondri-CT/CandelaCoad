@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { endAssessment, getCandidateAssessment, recordFullscreenExit, runCode, startAssessment, submitCode } from '../../services/api';
 import { useCandidate } from '../../contexts/AuthContext';
-import { AlertTriangle, ArrowLeft, Clock, Play, Send, Loader2, Code2, Terminal, Copy, RotateCcw, Braces, Square, Maximize } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Clock, Play, Send, Loader2, Terminal, Copy, RotateCcw, Braces, Square, Maximize } from 'lucide-react';
 import { Question, TestCase } from '../../types';
 
 const LANGUAGES = [
@@ -37,6 +37,26 @@ const MAX_CODE_CHARS = 50_000;
 const MAX_RUN_INPUT_CHARS = 10_000;
 const RUN_COOLDOWN_MS = 5_000;
 const SUBMIT_COOLDOWN_MS = 10_000;
+const CODE_DRAFT_PREFIX = 'candidate_code_draft';
+
+const draftStorageKey = (candidateId: string, assessmentId: string, questionId: string, currentLanguage: string) =>
+  `${CODE_DRAFT_PREFIX}:${candidateId}:${assessmentId}:${questionId}:${currentLanguage}`;
+
+const getStoredDraft = (candidateId: string, assessmentId: string, questionId: string, currentLanguage: string) => {
+  try {
+    return localStorage.getItem(draftStorageKey(candidateId, assessmentId, questionId, currentLanguage));
+  } catch {
+    return null;
+  }
+};
+
+const saveStoredDraft = (candidateId: string, assessmentId: string, questionId: string, currentLanguage: string, code: string) => {
+  try {
+    localStorage.setItem(draftStorageKey(candidateId, assessmentId, questionId, currentLanguage), code);
+  } catch {
+    // Ignore storage failures so typing and submitting continue to work.
+  }
+};
 
 const cooldownSecondsLeft = (lastActionAt: number, cooldownMs: number) => {
   if (!lastActionAt) {
@@ -244,6 +264,7 @@ const AssessmentPage: React.FC = () => {
   const syntaxHighlightRef = useRef<HTMLPreElement>(null);
   const autoSubmitStartedRef = useRef(false);
   const fullscreenEnteredRef = useRef(false);
+  const endingTestRef = useRef(false);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -271,7 +292,7 @@ const AssessmentPage: React.FC = () => {
   const editorKey = selectedQuestion ? `${selectedQuestion.id}:${language}` : '';
   const indent = indentForLanguage(language);
   const tabSize = TAB_SIZE_BY_LANGUAGE[language] || 4;
-  const selectedCode = editorKey ? codeByQuestion[editorKey] || STARTER_CODE[language] || '' : '';
+  const selectedCode = editorKey ? codeByQuestion[editorKey] ?? STARTER_CODE[language] ?? '' : '';
   const lineNumbers = selectedCode.split('\n').map((_, index) => index + 1);
   const sampleTestCases: TestCase[] = selectedQuestion?.sample_test_cases || [];
 
@@ -333,6 +354,17 @@ const AssessmentPage: React.FC = () => {
         setAssessment(data);
         const questionList = data.questions || [];
         if (questionList.length) {
+          const nextCodeByQuestion: Record<string, string> = {};
+          questionList.forEach((question: Question) => {
+            LANGUAGES.forEach((item) => {
+              const key = `${question.id}:${item.value}`;
+              nextCodeByQuestion[key] =
+                getStoredDraft(candidate.id, assessmentId, question.id, item.value) ??
+                STARTER_CODE[item.value] ??
+                '';
+            });
+          });
+          setCodeByQuestion(nextCodeByQuestion);
           setSelectedQuestionId(questionList[0].id);
         }
       })
@@ -370,7 +402,7 @@ const AssessmentPage: React.FC = () => {
         return;
       }
 
-      if (fullscreenEnteredRef.current && assessment && !assessmentEnded) {
+      if (fullscreenEnteredRef.current && assessment && !assessmentEnded && !endingTestRef.current) {
         setFullscreenExitCount((current) => {
           const nextCount = current + 1;
           setFullscreenWarning(`Warning: you exited fullscreen mode ${nextCount} time${nextCount === 1 ? '' : 's'}.`);
@@ -430,13 +462,24 @@ const AssessmentPage: React.FC = () => {
       return;
     }
 
-    setCodeByQuestion((current) => ({
-      ...current,
-      [editorKey]: current[editorKey] || STARTER_CODE[language] || '',
-    }));
+    setCodeByQuestion((current) => {
+      if (Object.prototype.hasOwnProperty.call(current, editorKey)) {
+        return current;
+      }
+
+      const storedDraft =
+        candidate?.id && assessmentId
+          ? getStoredDraft(candidate.id, assessmentId, selectedQuestion.id, language)
+          : null;
+
+      return {
+        ...current,
+        [editorKey]: storedDraft ?? STARTER_CODE[language] ?? '',
+      };
+    });
     setSampleInput(sampleTestCases[0]?.input_data || '');
     setOutput('');
-  }, [selectedQuestionId, selectedQuestion?.id, language]);
+  }, [assessmentId, candidate?.id, selectedQuestionId, selectedQuestion?.id, language]);
 
   const updateSelectedCode = (nextCode: string) => {
     if (!editorKey) {
@@ -447,6 +490,10 @@ const AssessmentPage: React.FC = () => {
     if (normalizedCode.length > MAX_CODE_CHARS) {
       setOutput(`Code is too large. Limit is ${MAX_CODE_CHARS.toLocaleString()} characters.`);
       return;
+    }
+
+    if (candidate?.id && assessmentId && selectedQuestion?.id) {
+      saveStoredDraft(candidate.id, assessmentId, selectedQuestion.id, language, normalizedCode);
     }
 
     setCodeByQuestion((current) => ({
@@ -619,9 +666,14 @@ const AssessmentPage: React.FC = () => {
       return;
     }
 
+    const starterCode = STARTER_CODE[language] || '';
+    if (candidate?.id && assessmentId && selectedQuestion?.id) {
+      saveStoredDraft(candidate.id, assessmentId, selectedQuestion.id, language, starterCode);
+    }
+
     setCodeByQuestion((current) => ({
       ...current,
-      [editorKey]: STARTER_CODE[language] || '',
+      [editorKey]: starterCode,
     }));
     setOutput('');
   };
@@ -688,7 +740,11 @@ const AssessmentPage: React.FC = () => {
         continue;
       }
 
-      const questionCode = codeByQuestion[`${question.id}:${language}`] || STARTER_CODE[language] || '';
+      const questionCode =
+        codeByQuestion[`${question.id}:${language}`] ??
+        (candidate?.id && assessmentId ? getStoredDraft(candidate.id, assessmentId, question.id, language) : null) ??
+        STARTER_CODE[language] ??
+        '';
 
       try {
         await submitQuestion(question.id, questionCode, language);
@@ -705,7 +761,7 @@ const AssessmentPage: React.FC = () => {
     );
     setAutoSubmitting(false);
     setRunning(false);
-  }, [codeByQuestion, language, questions, submitQuestion, submittedQuestions]);
+  }, [assessmentId, candidate?.id, codeByQuestion, language, questions, submitQuestion, submittedQuestions]);
 
   useEffect(() => {
     if (assessmentEnded) {
@@ -828,14 +884,17 @@ const AssessmentPage: React.FC = () => {
       return;
     }
 
+    endingTestRef.current = true;
+    setEndingTest(true);
     const confirmed = window.confirm(
       'End this test now? You will not be able to reopen it, even if time remains.'
     );
     if (!confirmed) {
+      endingTestRef.current = false;
+      setEndingTest(false);
       return;
     }
 
-    setEndingTest(true);
     setRunning(true);
     try {
       await autoSubmitRemaining();
@@ -847,6 +906,7 @@ const AssessmentPage: React.FC = () => {
       const detail = endError?.response?.data?.detail;
       setOutput(typeof detail === 'string' ? detail : 'Failed to end test.');
     } finally {
+      endingTestRef.current = false;
       setEndingTest(false);
       setRunning(false);
     }
@@ -863,18 +923,16 @@ const AssessmentPage: React.FC = () => {
   const timerDanger = timeRemaining !== null && timeRemaining <= 60;
   const timerWarning = timeRemaining !== null && timeRemaining > 60 && timeRemaining <= 300;
   const timerLabel = timeRemaining === null ? '--:--' : formatTime(timeRemaining);
-  const showFullscreenLock = Boolean(assessment && !assessmentEnded && !isFullscreen && fullscreenExitCount > 0);
+  const showFullscreenLock = Boolean(assessment && !assessmentEnded && !endingTest && !isFullscreen && fullscreenExitCount > 0);
 
   return (
     <div className="relative min-h-screen bg-slate-900 text-white">
       <div className={`flex min-h-screen flex-col transition ${showFullscreenLock ? 'pointer-events-none select-none blur-sm' : ''}`}>
       <header className="bg-slate-800 border-b border-slate-700 px-4 py-3 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="w-7 h-7 bg-blue-600 rounded-lg flex items-center justify-center">
-            <Code2 className="w-4 h-4 text-white" />
-          </div>
+          <img src="/candela-logo.png" alt="Candela" className="h-8 w-8 rounded-lg object-contain" />
           <div>
-            <p className="font-semibold text-sm">CodeAssess</p>
+            <p className="font-semibold text-sm">Candela Coding Assessment</p>
             <p className="text-xs text-slate-400">{candidate.name}</p>
           </div>
         </div>
@@ -1039,6 +1097,12 @@ const AssessmentPage: React.FC = () => {
                               <pre className="mt-1 overflow-auto text-xs text-emerald-300">
                                 Expected: {testCase.expected_output || '(empty)'}
                               </pre>
+                              <div className="mt-2 rounded bg-slate-800/70 px-3 py-2">
+                                <p className="text-xs font-semibold text-slate-300">Explanation</p>
+                                <p className="mt-1 whitespace-pre-wrap text-xs text-slate-400">
+                                  {testCase.explanation || '(empty)'}
+                                </p>
+                              </div>
                             </button>
                           ))}
                         </div>

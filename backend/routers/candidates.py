@@ -1,3 +1,5 @@
+import os
+
 from fastapi import APIRouter, HTTPException
 from pymongo.errors import DuplicateKeyError
 
@@ -6,11 +8,19 @@ from schemas import CandidateLogin
 
 router = APIRouter()
 
+CANDIDATE_RESUME_PASSWORD = os.getenv("CANDIDATE_RESUME_PASSWORD", "dev@lanforge")
+
 @router.post("/candidate/login")
 def candidate_login(body: CandidateLogin):
     try:
         candidate = serialize_doc(db.candidates.find_one({"email": body.email}))
         if candidate:
+            if body.resume_password != CANDIDATE_RESUME_PASSWORD:
+                raise HTTPException(
+                    status_code=403,
+                    detail="This email is already registered. Enter the resume password to continue.",
+                )
+
             if candidate["name"] != body.name:
                 db.candidates.update_one(
                     {"id": candidate["id"]},
@@ -25,7 +35,10 @@ def candidate_login(body: CandidateLogin):
     except DuplicateKeyError:
         candidate = serialize_doc(db.candidates.find_one({"email": body.email}))
         if candidate:
-            return candidate
+            raise HTTPException(
+                status_code=403,
+                detail="This email is already registered. Enter the resume password to continue.",
+            )
         raise HTTPException(status_code=409, detail="Candidate email already exists")
     except HTTPException:
         raise
@@ -45,7 +58,7 @@ def get_candidate_assessment(assessment_id: str):
             visible_test_cases = serialize_many(
                 db.test_cases.find(
                     {"question_id": q["id"], "is_hidden": False},
-                    {"id": 1, "input_data": 1, "expected_output": 1},
+                    {"id": 1, "input_data": 1, "expected_output": 1, "explanation": 1},
                 ).sort("created_at", 1)
             )
             q["sample_test_cases"] = visible_test_cases

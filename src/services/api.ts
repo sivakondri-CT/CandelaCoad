@@ -39,8 +39,8 @@ export const deleteTestCase = (id: string) => api.delete(`/testcases/${id}`);
 
 export const getResults = () => api.get('/results');
 
-export const candidateLogin = (name: string, email: string) =>
-  api.post('/candidate/login', { name, email });
+export const candidateLogin = (name: string, email: string, resumePassword?: string) =>
+  api.post('/candidate/login', { name, email, resume_password: resumePassword || undefined });
 export const getCandidateAssessment = (assessmentId: string) =>
   api.get(`/candidate/assessment/${assessmentId}`);
 export const startAssessment = (assessmentId: string, candidateId: string) =>

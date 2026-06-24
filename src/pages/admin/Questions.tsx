@@ -14,8 +14,18 @@ const uploadExample = JSON.stringify(
       constraints: '1 <= a, b <= 1000',
       marks: 10,
       test_cases: [
-        { input_data: '2 3', expected_output: '5', is_hidden: false },
-        { input_data: '10 15', expected_output: '25', is_hidden: true },
+        {
+          input_data: '2 3',
+          expected_output: '5',
+          explanation: '2 plus 3 equals 5.',
+          is_hidden: false,
+        },
+        {
+          input_data: '10 15',
+          expected_output: '25',
+          explanation: 'Hidden case used for final scoring.',
+          is_hidden: true,
+        },
       ],
     },
   ],

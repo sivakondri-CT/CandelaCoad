@@ -32,7 +32,7 @@ def get_public_testcases(question_id: str):
 @router.put("/testcases/{testcase_id}")
 def update_testcase(testcase_id: str, body: dict):
     try:
-        allowed = {"question_id", "input_data", "expected_output", "is_hidden"}
+        allowed = {"question_id", "input_data", "expected_output", "explanation", "is_hidden"}
         update_data = {
             key: value
             for key, value in body.items()

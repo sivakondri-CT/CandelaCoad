@@ -1,6 +1,6 @@
-from typing import List
+from typing import Any, List, Optional
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 class AdminLogin(BaseModel):
     username: str
@@ -24,12 +24,28 @@ class TestCaseCreate(BaseModel):
     question_id: str
     input_data: str = ""
     expected_output: str = ""
+    explanation: str = ""
     is_hidden: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_explanation(cls, data: Any):
+        if isinstance(data, dict) and "explanation" not in data and "explaination" in data:
+            data = {**data, "explanation": data.get("explaination")}
+        return data
 
 class QuestionTestCaseUpload(BaseModel):
     input_data: str = ""
     expected_output: str = ""
+    explanation: str = ""
     is_hidden: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_explanation(cls, data: Any):
+        if isinstance(data, dict) and "explanation" not in data and "explaination" in data:
+            data = {**data, "explanation": data.get("explaination")}
+        return data
 
 class QuestionUpload(BaseModel):
     title: str
@@ -47,6 +63,7 @@ class BulkQuestionUpload(BaseModel):
 class CandidateLogin(BaseModel):
     name: str
     email: str
+    resume_password: Optional[str] = None
 
 class RunCodeRequest(BaseModel):
     code: str
